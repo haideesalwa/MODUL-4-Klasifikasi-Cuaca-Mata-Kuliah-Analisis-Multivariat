@@ -1,0 +1,367 @@
+
+---
+title: "Implementasi Metode Analisis Diskriminan Linier dan Regresi Logistik Multinomial untuk Klasifikasi Tipe Cuaca."
+author: "Hana Maftuha (24031554066) & Haidee Salwa Widianto (24031554207)"
+date: "2026-05-07"
+output: html_document
+---
+
+> Project ini bertujuan untuk mengimplementasikan metode klasifikasi statistika pada data meteorologi sintetis. Dataset ini mencakup berbagai parameter cuaca yang digunakan untuk memprediksi empat kategori utama: _Rainy, Sunny, Cloudy, dan Snowy_.
+>
+> Variabel yang digunakan meliputi:
+
+> * Atmosfer: Temperature, Humidity, Pressure.
+
+> * Kondisi Lingkungan: Wind Speed, UV Index, Visibility.
+>
+> ---
+> Analisis ini dilakukan pada data yang telah melalui tahap preprocessing untuk memastikan model LDA dan Multinomial bekerja secara optimal.
+
+# Load Library
+```{r setup, message=FALSE, warning=FALSE}
+options(repos = c(CRAN = "[https://cloud.r-project.org](https://cloud.r-project.org)"))
+
+library(nnet)      
+library(MASS)        
+library(caret)
+library(ggplot2)
+library(biotools)
+```
+Tahap awal pada penelitian dimulai dengan memuat paket yang diperlukan. Setiap paket memiliki fungsi spesifik sebagai berikut:
+- MASS → membangun model Linear Discriminant Analysis (LDA)
+- nnet → membangun model Multinomial Logistic Regression
+- caret → evaluasi performa model (confusion matrix, accuracy, Kappa)
+- ggplot2 → visualisasi data
+- biotools → uji asumsi LDA (Box’s M test)
+Tujuan tahap ini dilakukan adalah untuk menyiapkan lingkungan analisis agar seluruh metode dapat dijalankan dengan optimal.
+
+# Load Data
+```{r}
+weather_df <- read.csv("weather_classification_data.csv")
+```
+Dataset yang digunakan berisi informasi kondisi cuaca berdasarkan beberapa variabel meteorologi seperti suhu, kelembapan, tekanan udara, dan lain-lain. Variabel targetnya adalah Weather_Type yang menunjukkan jenis cuaca.
+
+# Struktur dan Cek Missing Value 
+```{r}
+# Struktur data
+str(weather_df)
+
+# Cek missing value
+colSums(is.na(weather_df))
+```
+Melakukan pemeriksaan nilai kosong untuk memastikan kualitas data. Hasil yang di peroleh menunjukkan tidak terdapat missing value, sehingga data siap digunakan tanpa imputasi.
+
+# Data Cleaning & Sampling
+```{r}
+# 1. Membersihkan Nama Kolom
+colnames(weather_df) <- c("Temperature", "Humidity", "Wind_Speed", "Precipitation", 
+                          "Cloud_Cover", "Pressure", "UV_Index", "Season", 
+                          "Visibility", "Location", "Weather_Type")
+
+# 2. Mengambil Sampel Acak 500 Data
+set.seed(123) # Agar hasil random selalu sama setiap kali di-run
+weather_df <- weather_df[sample(nrow(weather_df), 500), ]
+```
+Pada tahap ini dilakukan persiapan data sebelum analisis. Pertama, nama kolom diperbaiki agar lebih jelas dan mudah dipahami. Selanjutnya diambil sampel acak sebanyak 500 data menggunakan set.seed(123) supaya hasil sampling konsisten setiap kali dijalankan serta untuk mempercepat proses komputasi.
+
+# Mengubah Variabel Kategori menjadi Faktor
+```{r}
+weather_df$Season <- as.factor(weather_df$Season)
+weather_df$Cloud_Cover <- as.factor(weather_df$Cloud_Cover)
+weather_df$Location <- as.factor(weather_df$Location)
+weather_df$Weather_Type <- as.factor(weather_df$Weather_Type)
+```
+Variabel kategorik yaitu Season, Cloud_Cover, Location, dan Weather_Type diubah menjadi tipe faktor agar dapat digunakan dengan benar pada metode klasifikasi seperti LDA dan regresi logistik multinomial. 
+
+# Cek Distribusi Target
+```{r}
+# Struktur data setelah sampling
+str(weather_df)
+
+# Distribusi kelas setelah sampling
+table(weather_df$Weather_Type)
+
+# Visualisasi Distribusi
+ggplot(weather_df, aes(Weather_Type, fill = Weather_Type)) +
+  geom_bar() +
+  theme_minimal() +
+  labs(title="Distribusi Kelas Cuaca (Sampel 500 Data)")
+```
+Tahap ini bertujuan untuk memahami kondisi data setelah proses sampling. Fungsi str() digunakan untuk melihat struktur dataset seperti tipe variabel dan jumlah observasi, sehingga dapat dipastikan data sudah sesuai untuk analisis. Selanjutnya, table() digunakan untuk melihat jumlah masing-masing kelas dan  Weather_Type guna untuk mengetahui apakah distribusi kelas seimbang atau tidak. Terakhir, grafik bar dibuat menggunakan ggplot untuk memvisualisasikan distribusi kelas secara lebih jelas sehingga memudahkan melihat kelas cuaca mana yang paling dominan pada sampel 500 data.
+
+# Ringkasan statistik untuk melihat outlier
+```{r}
+summary(weather_df[, c("Temperature", "Humidity", "Wind_Speed", "Precipitation", "Pressure")])
+
+cor_matrix <- cor(weather_df[, sapply(weather_df, is.numeric)])
+print(cor_matrix)
+```
+Langkah ini digunakan untuk memahami karakteristik variabel numerik sebelum pemodelan. Fungsi summary() digunakan untuk melihat statistik deskriptif seperti nilai minimum, maksimum, mean, dan median pada variabel Temperature, Humidity, Wind_Speed, Precipitation, dan Pressure. Tujuannya untuk mengetahui gambaran umum data serta mendeteksi kemungkinan adanya nilai ekstrem atau outlier.
+
+Selanjutnya dibuat matriks korelasi menggunakan cor() untuk melihat hubungan antar variabel numerik. Dari hasil korelasi ini dapat diketahui apakah terdapat hubungan yang sangat kuat antar variabel (multikolinearitas). Informasi ini penting karena korelasi yang terlalu tinggi bisa mempengaruhi performa model klasifikasi yang akan dibangun.
+
+# Boxplot untuk menampilkan Kelembapan per Tipe Cuaca
+```{r}
+ggplot(weather_df, aes(x = Weather_Type, y = Humidity, fill = Weather_Type)) +
+  geom_boxplot() +
+  theme_minimal() +
+  labs(title = "Variasi Kelembapan pada Setiap Tipe Cuaca",
+       x = "Weather Type", y = "Humidity (Standardized)")
+```
+Visualisasi boxplot ini digunakan untuk melihat perbedaan distribusi kelembapan (Humidity) pada setiap kategori Weather_Type. Melalui grafik ini, kita bisa membandingkan nilai median, sebaran data, serta mendeteksi outlier pada masing-masing tipe cuaca. Jika terlihat perbedaan pola antar kelas (misalnya ada tipe cuaca yang memiliki kelembapan lebih tinggi atau lebih rendah), maka variabel Humidity berpotensi menjadi variabel yang penting dalam proses klasifikasi cuaca menggunakan model LDA maupun regresi multinomial.
+
+# Visualisasi Sebaran untuk Analisis Diskriminan
+```{r}
+ggplot(weather_df, aes(x = Temperature, y = Humidity, color = Weather_Type)) +
+  geom_point(alpha = 0.7, size = 2) +
+  theme_minimal() +
+  labs(title = "Scatter Plot: Temperature vs Humidity (Sampel 500)",
+       subtitle = "Pola sebaran antar kelas lebih mudah dibedakan")
+```
+Scatter plot digunakan untuk melihat hubungan antara Temperature dan Humidity pada tiap kategori Weather_Type. Melalui grafik ini kita bisa mengamati apakah terdapat pola pemisahan antar kelas cuaca berdasarkan kombinasi suhu dan kelembapan. Jika titik-titik dari tiap tipe cuaca membentuk kelompok (cluster) yang cukup berbeda, maka kedua variabel ini memiliki kemampuan yang baik untuk membedakan jenis cuaca dan cocok digunakan sebagai variabel prediktor pada model klasifikasi.
+
+# Density Plot untuk menampilkan Distribusi Suhu per Tipe Cuaca
+```{r}
+ggplot(weather_df, aes(x = Temperature, fill = Weather_Type)) +
+  geom_density(alpha = 0.5) +
+  theme_minimal() +
+  labs(title = "Distribusi Suhu berdasarkan Tipe Cuaca",
+       x = "Temperature (Standardized)", y = "Density")
+```
+Plot density digunakan untuk melihat sebaran nilai Temperature pada setiap kategori Weather_Type. Dari grafik ini kita bisa membandingkan apakah distribusi suhu tiap tipe cuaca saling tumpang tindih atau memiliki pola yang berbeda. Jika kurva density antar kelas terlihat berbeda atau bergeser, artinya suhu merupakan variabel yang cukup informatif untuk membedakan tipe cuaca. Sebaliknya, jika kurvanya sangat bertumpuk, maka kemampuan suhu dalam membedakan kelas cuaca relatif rendah.
+
+# Cek Korelasi antar variabel numerik
+```{r}
+cor_matrix <- cor(weather_df[, sapply(weather_df, is.numeric)])
+print(cor_matrix)
+```
+Langkah ini berfungsi untuk menghitung dan melihat korelasi antar variabel numerik pada dataset. Matriks korelasi menunjukkan seberapa kuat hubungan antar variabel dalam rentang -1 sampai 1.
+- Nilai mendekati 1 → hubungan positif kuat (jika satu naik, yang lain ikut naik).
+- Nilai mendekati -1 → hubungan negatif kuat (jika satu naik, yang lain turun).
+- Nilai mendekati 0 → hubungan lemah/tidak ada hubungan linear.
+
+Tujuan utama pengecekan ini adalah untuk mendeteksi multikolinearitas. Jika ada variabel yang memiliki korelasi sangat tinggi (biasanya > 0.8), maka variabel tersebut bisa memberikan informasi yang mirip dan dapat mempengaruhi performa model klasifikasi seperti LDA dan regresi multinomial.
+
+# Train Test Split
+```{r}
+set.seed(123)
+train_index <- createDataPartition(weather_df$Weather_Type, 
+                                   p = 0.8, 
+                                   list = FALSE)
+
+train_data <- weather_df[train_index, ]
+test_data  <- weather_df[-train_index, ]
+
+# Cek Jumlah Data
+dim(train_data)
+dim(test_data)
+```
+Langkah ini merupakan proses membagi dataset menjadi data training dan data testing. Pertama, set.seed(123) digunakan agar proses pembagian data bersifat reproducible, sehingga hasil pembagian akan selalu sama setiap kali kode dijalankan. Fungsi createDataPartition() digunakan untuk membagi data secara stratified, artinya proporsi tiap kelas pada variabel target Weather_Type tetap seimbang pada data training dan testing. Dataset dibagi dengan komposisi 80% data training dan 20% data testing. train_data digunakan untuk melatih model (LDA dan Multinomial) dan test_data digunakan untuk menguji performa model pada data yang belum pernah dilihat sebelumnya. Terakhir, fungsi dim() digunakan untuk memastikan jumlah baris dan kolom pada masing-masing dataset setelah proses pembagian.
+
+# Standarisasi Variabel Numerik
+```{r}
+num_cols <- c("Temperature","Humidity","Wind_Speed",
+              "Precipitation","Pressure","UV_Index","Visibility")
+
+preproc <- preProcess(train_data[,num_cols], method = c("center","scale"))
+
+train_data[,num_cols] <- predict(preproc, train_data[,num_cols])
+test_data[,num_cols]  <- predict(preproc, test_data[,num_cols])
+```
+Langkah ini merupakan proses standarisasi (scaling) variabel numerik sebelum pemodelan dilakukan. Pertama, membuat daftar variabel numerik yang akan distandarisasi, yaitu suhu, kelembapan, kecepatan angin, curah hujan, tekanan udara, UV index, dan jarak pandang. Fungsi preProcess() dengan metode center dan scale digunakan untuk:
+- Center: mengubah rata-rata tiap variabel menjadi 0
+- Scale: mengubah standar deviasi menjadi 1
+Tujuan standarisasi ini dilakukan adalah agar semua variabel memiliki skala yang sama, sehingga tidak ada variabel yang mendominasi model hanya karena memiliki nilai yang lebih besar. Langkah ini penting karena Model LDA dan regresi logistik sensitif terhadap perbedaan skala. Standarisasi dihitung dari data training, lalu diterapkan ke data testing menggunakan predict(). Hal ini dilakukan untuk mencegah data leakage (kebocoran informasi dari data test ke training).
+
+# Uji Homogenitas Kovarians
+```{r}
+# Uji Asumsi LDA
+boxM(train_data[,num_cols], train_data$Weather_Type)
+```
+Langkah ini digunakan untuk menguji asumsi utama pada metode LDA, yaitu asumsi homogenitas matriks kovarians antar kelompok kelas cuaca. Fungsi boxM() melakukan Box’s M Test, yaitu uji statistik untuk mengecek apakah varians–kovarians variabel numerik pada setiap kelas Weather_Type memiliki pola yang sama. Tujuan uji ini adalah menguji apakah LDA mengasumsikan bahwa setiap kelas memiliki matriks kovarians yang sama (homogen). Jika asumsi ini terpenuhi, maka hasil klasifikasi LDA akan lebih valid dan optimal.
+Cara interpretasi hasil yang dilakukan adalah Jika p-value > 0.05 → asumsi homogenitas terpenuhi → LDA layak digunakan dan Jika p-value < 0.05 → asumsi tidak terpenuhi → performa LDA bisa kurang optimal, namun model masih bisa digunakan dengan catatan interpretasi lebih hati-hati.
+
+# Analisis Diskriminan Linier (LDA)
+```{r}
+# Membangun model LDA
+model_lda <- lda(Weather_Type ~ Temperature + Humidity + Wind_Speed +
+                 Precipitation + Pressure + UV_Index + Visibility,
+                 data = train_data)
+
+model_lda
+
+# Menampilkan hasil (Prior probabilities & Coefficients)
+print(model_lda)
+
+# Kontribusi variabel ke fungsi diskriminan
+model_lda$scaling
+
+# Prediksi ke Data Test
+pred_lda <- predict(model_lda, newdata = test_data)
+pred_class_lda <- pred_lda$class
+
+cm_lda <- confusionMatrix(pred_class_lda, test_data$Weather_Type)
+
+# Confusion Matrix 
+confusionMatrix(pred_class_lda, test_data$Weather_Type)
+
+# Detail performa per kelas LDA
+confusionMatrix(pred_class_lda, test_data$Weather_Type)$byClass
+
+# Hitung Akurasi LDA
+acc_lda <- mean(pred_class_lda == test_data$Weather_Type)
+acc_lda
+
+# Visualisasi LDA
+lda_df <- data.frame(
+  LD1 = pred_lda$x[,1],
+  LD2 = pred_lda$x[,2],
+  Weather_Type = test_data$Weather_Type
+)
+
+ggplot(lda_df, aes(LD1, LD2, color = Weather_Type)) +
+  geom_point(size = 2, alpha = 0.7) +
+  theme_minimal() +
+  labs(title = "Visualisasi Hasil Klasifikasi LDA")
+
+# Uji Signifikasi Model LDA
+lda_pred_train <- predict(model_lda)$class
+
+lda_table <- table(lda_pred_train, train_data$Weather_Type)
+lda_table
+
+# Menghitung akurasi training
+train_acc_lda <- mean(lda_pred_train == train_data$Weather_Type)
+train_acc_lda
+```
+Model LDA dibuat untuk mengklasifikasikan tipe cuaca berdasarkan variabel numerik. Output model menunjukkan kontribusi tiap variabel dalam membedakan kelas cuaca. Model kemudian digunakan untuk memprediksi data test dan dievaluasi menggunakan confusion matrix serta akurasi. Visualisasi LD1–LD2 digunakan untuk melihat pemisahan antar kelas. Terakhir, akurasi pada data training dihitung untuk membandingkan performa training vs testing dan mengecek kemungkinan overfitting.
+
+# Heatmap Confusion Matrix (LDA)
+```{r}
+cm_lda <- confusionMatrix(pred_class_lda, test_data$Weather_Type)
+cm_lda_df <- as.data.frame(cm_lda$table)
+
+ggplot(cm_lda_df, aes(Reference, Prediction, fill = Freq)) +
+  geom_tile() +
+  geom_text(aes(label = Freq), color = "white") +
+  scale_fill_gradient(low = "lightblue", high = "darkblue") +
+  theme_minimal() +
+  labs(title = "Heatmap Confusion Matrix - LDA",
+       x = "Data Aktual (Reference)",
+       y = "Data Prediksi (Prediction)")
+```
+Langkah ini mengubah confusion matrix LDA menjadi bentuk data frame lalu divisualisasikan dalam bentuk heatmap. Grafik ini membantu melihat seberapa banyak prediksi yang benar dan salah pada tiap kelas cuaca. Warna yang semakin gelap menunjukkan jumlah prediksi yang semakin banyak. Jika kotak diagonal lebih gelap dibandingkan kotak lainnya, berarti model LDA mampu mengklasifikasikan tipe cuaca dengan baik.
+
+# Regresi Logistik Multinomial
+```{r}
+# Menentukan kategori referensi
+train_data$Weather_Type <- relevel(train_data$Weather_Type, ref = "Sunny")
+test_data$Weather_Type  <- relevel(test_data$Weather_Type, ref = "Sunny")
+
+# Model Multinomial (TRAIN DATA)
+model_mnl <- multinom(Weather_Type ~ Temperature + Humidity + Wind_Speed + 
+                      Precipitation + Pressure + UV_Index + Visibility,
+                      data = train_data)
+
+summary(model_mnl)
+
+# Menghitung p-value koefisien multinomial
+z <- summary(model_mnl)$coefficients / summary(model_mnl)$standard.errors
+p_value <- (1 - pnorm(abs(z), 0, 1)) * 2
+p_value
+
+# Prediksi ke TEST DATA
+pred_mnl <- predict(model_mnl, newdata = test_data)
+cm_mnl <- confusionMatrix(pred_mnl, test_data$Weather_Type)
+
+# Confusion Matrix
+confusionMatrix(pred_mnl, test_data$Weather_Type)
+
+# Detail performa per kelas Multinomial
+confusionMatrix(pred_mnl, test_data$Weather_Type)$byClass
+
+# Akurasi Multinomial
+acc_mnl <- mean(pred_mnl == test_data$Weather_Type)
+acc_mnl
+```
+Pada tahap ini, kategori Summary ditetapkan sebagai kelas referensi sehingga seluruh jenis cuaca lainnya dibandingkan terhadap kondisi cuaca cerah. Selanjutnya dibangun model regresi logistik multinomial menggunakan variabel meteorologi seperti suhu, kelembapan, kecepatan angin, presipitasi, tekanan, UV index, dan visibilitas untuk memprediksi jenis cuaca.
+Hasil ringkasan model digunakan untuk melihat nilai koefisien serta p-value guna mengetahui seberapa besar dan signifikan pengaruh setiap variabel terhadap peluang munculnya masing-masing tipe cuaca. Setelah model terbentuk, dilakukan prediksi pada data uji untuk menilai kemampuan generalisasi model.
+Kinerja model kemudian dievaluasi menggunakan confusion matrix dan metrik performa per kelas, sehingga dapat diketahui seberapa baik model mengklasifikasikan tiap jenis cuaca. Terakhir, nilai akurasi dihitung untuk menunjukkan persentase keseluruhan prediksi yang berhasil dilakukan dengan benar oleh model.
+
+# Heatmap Confusion Matrix (Multinomial)
+```{r}
+# Memastikan objek cm_mnl sudah tersedia
+cm_mnl <- confusionMatrix(pred_mnl, test_data$Weather_Type)
+
+# Visualisasi 7: Heatmap Confusion Matrix Multinomial
+cm_mnl_df <- as.data.frame(cm_mnl$table)
+
+ggplot(cm_mnl_df, aes(Reference, Prediction, fill = Freq)) +
+  geom_tile() +
+  geom_text(aes(label = Freq), color = "white") +
+  scale_fill_gradient(low = "lightgreen", high = "darkgreen") +
+  theme_minimal() +
+  labs(title = "Heatmap Confusion Matrix - Multinomial",
+       x = "Data Aktual (Reference)",
+       y = "Data Prediksi (Prediction)")
+```
+Heatmap menampilkan confusion matrix model multinomial dalam bentuk visual. Warna hijau yang semakin gelap menunjukkan jumlah prediksi yang lebih banyak.
+Kotak diagonal menandakan prediksi yang benar, sedangkan kotak di luar diagonal menunjukkan kesalahan klasifikasi. Semakin dominan warna pada diagonal, semakin baik performa model.
+
+# Koefisien Variabenl LDA
+```{r}
+# Visualisasi 8: Kontribusi Variabel LDA
+lda_scaling <- as.data.frame(model_lda$scaling)
+lda_scaling$Variable <- rownames(lda_scaling)
+ggplot(lda_scaling, aes(x = reorder(Variable, LD1), y = LD1)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  coord_flip() +
+  theme_minimal() +
+  labs(title = "Kontribusi Variabel terhadap LD1",
+       x = "Variabel", y = "Koefisien LD1")
+```
+Visualisasi ini menunjukkan kontribusi setiap variabel terhadap fungsi diskriminan pertama (LD1) pada model LDA. Semakin besar nilai koefisien suatu variabel, semakin besar perannya dalam membedakan tipe cuaca. Variabel dengan batang paling panjang berarti paling berpengaruh dalam proses klasifikasi, sedangkan variabel dengan nilai kecil memiliki pengaruh yang lebih rendah terhadap pemisahan kelas.
+
+# Ringkasan Perbandingan Performa Model
+```{r model_comparison_final, echo=FALSE, message=FALSE, warning=FALSE}
+# Pastikan objek confusion matrix sudah ada. 
+# Jika belum, kita definisikan di sini agar tidak error saat Knit.
+cm_lda <- confusionMatrix(pred_class_lda, test_data$Weather_Type)
+cm_mnl <- confusionMatrix(pred_mnl, test_data$Weather_Type)
+
+# Mengambil nilai akurasi dan kappa secara eksplisit
+acc_lda_val <- cm_lda$overall['Accuracy']
+acc_mnl_val <- cm_mnl$overall['Accuracy']
+kappa_lda_val <- cm_lda$overall['Kappa']
+kappa_mnl_val <- cm_mnl$overall['Kappa']
+
+# Membuat data frame tunggal untuk semua metrik
+summary_final <- data.frame(
+  Metode = c("Analisis Diskriminan (LDA)", "Regresi Logistik Multinomial"),
+  Akurasi_Persen = c(paste0(round(acc_lda_val * 100, 2), " %"), 
+                     paste0(round(acc_mnl_val * 100, 2), " %")),
+  Akurasi_Proporsi = c(round(acc_lda_val, 4), round(acc_mnl_val, 4)),
+  Indeks_Kappa = c(round(kappa_lda_val, 4), 
+                   round(kappa_mnl_val, 4))
+)
+
+# Menampilkan tabel tunggal yang bersih
+knitr::kable(summary_final, 
+             align = "lccc",
+             caption = "Tabel Perbandingan Performa Model Klasifikasi Cuaca",
+             col.names = c("Metode Analisis", "Akurasi (%)", "Akurasi (Proporsi)", "Indeks Kappa"))
+```
+
+
+> ### Ringkasan Hasil Analisis
+>
+> Berdasarkan seluruh tahapan analisis yang telah dilakukan, mulai dari eksplorasi data, pengujian asumsi, hingga evaluasi model, berikut adalah poin-poin kesimpulannya:
+>
+> 1. Metode Regresi Logistik Multinomial menunjukkan performa yang lebih unggul dibandingkan Analisis Diskriminan Linier (LDA). Hal ini dibuktikan dengan nilai Akurasi sebesar 84.69% dan Indeks Kappa sebesar 0.7958.
+
+> 2. Model mampu membedakan tipe cuaca ekstrem (seperti _Snowy_) dengan sangat baik karena adanya perbedaan variabel suhu dan kelembapan yang signifikan.
+
+> 3. Untuk dataset cuaca dengan karakteristik non-linear atau yang tidak sepenuhnya memenuhi asumsi normalitas multivariat, penggunaan Regresi Logistik Multinomial lebih disarankan karena sifatnya yang lebih fleksibel (_robust_).
+>
+> ---
+> *Laporan ini disusun sebagai bagian dari pemenuhan tugas praktikum mata kuliah Analisis Multivariat - Sains Data Universitas Negeri Surabaya.*
